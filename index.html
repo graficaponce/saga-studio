@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="SAGA Studio - Simulador Profissional de Imposição para Gráficas">
+    <meta name="theme-color" content="#0f172a">
+    <title>SAGA Studio Web</title>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <style>
+        :root {
+            --zoom: 2.2;
+        }
+
+        body {
+            background-color: #f1f5f9;
+        }
+
+        /* Canvas / Folha Virtual */
+        .paper {
+            background: white;
+            box-shadow: 0 40px 80px -15px rgb(0 0 0 / 0.25);
+            position: relative;
+            margin: 40px auto;
+            transition: all 0.3s ease;
+        }
+
+        .export-mode .paper {
+            box-shadow: none !important;
+            margin: 0 !important;
+        }
+
+        /* A etiqueta some no navegador pra n atrapalhar e aparece no print */
+        .job-label {
+            display: none;
+        }
+
+        .export-mode .job-label {
+            display: block;
+        }
+
+        .margin-guide {
+            position: absolute;
+            border: 1px dashed #94a3b8;
+            pointer-events: none;
+            box-sizing: border-box;
+            /* Garante que a borda tracejada seja a referência exata */
+        }
+
+        /* Marcas SAGA - DragonCut Style */
+        .saga-mark {
+            position: absolute;
+            background-color: #000;
+            border-radius: 50%;
+            width: calc(5px * var(--zoom));
+            height: calc(5px * var(--zoom));
+            transform: translate(-50%, -50%);
+            /* Centraliza o centro da bolinha no ponto de ancoragem */
+            z-index: 100;
+            pointer-events: none;
+            box-sizing: border-box;
+            border: none;
+        }
+
+        /* Modos de Exportação para o Script */
+        .export-mode .margin-guide {
+            border-color: transparent !important;
+        }
+
+        /* O Adesivo Renderizado */
+        .sticker {
+            position: absolute;
+            background: #f8fafc;
+            border: 1px dashed #cbd5e1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 10px;
+            font-weight: 500;
+            color: #94a3b8;
+            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
+
+            /* Preparando para receber a Imagem */
+        }
+
+        .sticker.has-art {
+            border: none;
+            /* Quando tiver imagem, tira o tracejado provisorio */
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+            /* Sombra levinha pra destacar o adesivo um do outro */
+        }
+
+        .sticker img.art-img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+
+        /* Corte Faca / Shape */
+        .sticker.circle {
+            border-radius: 50%;
+            overflow: hidden;
+            /* Força imagens quadradas a ficarem redondas visualmente */
+        }
+
+        /* Estampa de Sangria (Bleeding Line) visual */
+        .cut-line {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            border: 1px solid rgba(239, 68, 68, 0.4);
+            pointer-events: none;
+            z-index: 5;
+        }
+
+        .cut-line.circle {
+            border-radius: 50%;
+        }
+
+        #boardArea {
+            overflow: auto;
+            background-image: radial-gradient(#cbd5e1 1px, transparent 0);
+            background-size: 20px 20px;
+            background-position: -19px -19px;
+        }
+
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: #f1f1f1;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+
+        /* Upload Button Stylin */
+        .upload-btn {
+            background-image: url("data:image/svg+xml,%3csvg width='100%25' height='100%25' xmlns='http://www.w3.org/2000/svg'%3e%3crect width='100%25' height='100%25' fill='none' rx='12' ry='12' stroke='%23CBD5E1FF' stroke-width='3' stroke-dasharray='12%2c 12' stroke-dashoffset='30' stroke-linecap='square'/%3e%3c/svg%3e");
+            border-radius: 12px;
+        }
+
+        .upload-btn:hover {
+            background-image: url("data:image/svg+xml,%3csvg width='100%25' height='100%25' xmlns='http://www.w3.org/2000/svg'%3e%3crect width='100%25' height='100%25' fill='none' rx='12' ry='12' stroke='%233B82F6FF' stroke-width='3' stroke-dasharray='12%2c 12' stroke-dashoffset='30' stroke-linecap='square'/%3e%3c/svg%3e");
+            background-color: #eff6ff;
+        }
+    </style>
+</head>
+
+<body class="h-screen flex overflow-hidden font-sans text-slate-800">
+
+    <!-- SIDEBAR (Painel de Controle) -->
+    <aside class="w-96 bg-white border-r border-slate-200 shadow-xl flex flex-col z-20 h-full relative"
+        style="min-width: 400px;">
+
+        <div class="px-6 py-5 bg-slate-900 text-white flex justify-between items-center shadow-md z-10">
+            <div>
+                <h1 class="text-xl font-bold tracking-tight">SAGA Imposição <span class="text-sky-400">STUDIO</span>
+                </h1>
+                <p class="text-[11px] text-slate-400 mt-1 uppercase tracking-wider font-semibold">Gráfica Fechamento
+                    Automático</p>
+            </div>
+        </div>
+
+        <div class="flex-1 overflow-y-auto p-5 space-y-6">
+
+            <!-- Seção: Meus Formatos Salvos (Presets) -->
+            <div class="bg-indigo-50/50 p-4 rounded-xl border border-indigo-100">
+                <h3
+                    class="text-xs font-bold text-indigo-900 mb-2 flex justify-between items-center uppercase tracking-wider">
+                    <span>💾 Meus Moldes Prontos</span>
+                </h3>
+                <select id="presetList"
+                    class="w-full bg-white border border-indigo-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none mb-2">
+                    <option value="">-- Selecione um Formato --</option>
+                </select>
+                <div class="flex gap-2">
+                    <button onclick="salvarPreset()"
+                        class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold py-2 rounded shadow transition">Gravar
+                        Atual</button>
+                    <button onclick="carregarPreset()"
+                        class="flex-1 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold py-2 rounded shadow transition">Carregar</button>
+                    <button onclick="excluirPreset()"
+                        class="px-3 bg-red-100 hover:bg-red-200 text-red-600 font-bold rounded"
+                        title="Excluir Selecionado">X</button>
+                </div>
+            </div>
+
+            <!-- ARTE DO CLIENTE (Novo!) -->
+            <div class="space-y-3">
+                <h3 class="text-sm font-bold text-slate-800">1. Arte do Cliente (Opcional)</h3>
+
+                <label for="arteUpload" class="upload-btn block w-full cursor-pointer p-4 text-center transition-all">
+                    <div class="flex flex-col items-center gap-2">
+                        <div
+                            class="w-10 h-10 bg-white rounded-full shadow flex items-center justify-center text-slate-500">
+                            📁
+                        </div>
+                        <span class="text-sm font-bold text-slate-700">Clique para enviar a Arte</span>
+                        <span class="text-[10px] text-slate-500">JPG, PNG ou WebP (até 4 modelos)</span>
+                    </div>
+                    <input type="file" id="arteUpload" accept="image/png, image/jpeg, image/webp" multiple
+                        class="hidden">
+                </label>
+
+                <!-- Preview da arte enviada -->
+                <div id="artePreviewContainer"
+                    class="hidden flex-col gap-2 p-3 bg-white border border-slate-200 rounded-lg shadow-sm">
+                    <div id="arteList" class="flex flex-col gap-2 w-full"></div>
+                    <button id="btnRemoveArte"
+                        class="w-full text-slate-400 hover:text-red-500 hover:bg-red-50 p-2 text-xs font-bold rounded transition border border-transparent hover:border-red-100">🗑️
+                        Limpar Lote</button>
+                </div>
+            </div>
+
+            <hr class="border-slate-100">
+
+            <!-- Papel -->
+            <div>
+                <h3 class="text-sm font-bold text-slate-800 mb-2">2. Limites do Papel SAGA</h3>
+                <select id="paperType"
+                    class="w-full bg-slate-50 border border-slate-300 rounded-lg px-4 py-2 text-sm outline-none transition cursor-pointer mb-2">
+                    <option value="A4">A4 (210 x 297 mm)</option>
+                    <option value="A3">A3 (297 x 420 mm)</option>
+                    <option value="32x45" selected>SRA3 / Padrão Plotter (320 x 450 mm)</option>
+                    <option value="A3P">A3+ (329 x 483 mm)</option>
+                </select>
+
+                <div class="grid gap-2">
+                    <div class="bg-slate-50 p-3 rounded-lg border border-slate-200">
+                        <div class="flex justify-between mb-1 text-xs font-semibold text-slate-600">
+                            <label>Margem Máquina (Roletes) 🔴</label>
+                            <span id="lblMargemFolha" class="text-red-600">10 mm</span>
+                        </div>
+                        <input type="range" id="margemFolha" min="0" max="40" value="10" step="1"
+                            class="w-full accent-red-600 cursor-pointer">
+                        <p class="text-[9px] text-slate-500 leading-tight mt-1">Essa distância trava as bolinhas SAGA.
+                            Se a máquina precisa de 1cm de rolete nas pontas, deixe 10mm.</p>
+                    </div>
+
+                    <div
+                        class="bg-rose-50 p-3 rounded-lg border border-rose-200 flex justify-between items-center shadow-inner">
+                        <label class="block text-xs font-bold text-rose-800"
+                            title="Afastar arte da marca preta para não atrapalhar leitor">Afastamento Arte ↔
+                            Marca</label>
+                        <div class="flex items-center gap-1">
+                            <input type="number" id="gapMark" value="2" min="0" max="25"
+                                class="w-16 bg-white border border-rose-300 rounded px-2 py-1 text-sm outline-none text-rose-800 font-black text-center shadow-sm">
+                            <span class="text-[10px] text-slate-500 font-bold">mm</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <hr class="border-slate-100">
+
+            <!-- Adesivo e Sangria (Novo!) -->
+            <div>
+                <h3 class="text-sm font-bold text-slate-800 mb-3">3. Arquivo Final e Sangria</h3>
+
+                <div class="flex gap-4 mb-4 bg-slate-50 p-2 rounded-lg border border-slate-200">
+                    <label class="flex-1 flex items-center justify-center gap-2 text-sm font-medium cursor-pointer">
+                        <input type="radio" name="shape" value="circle" class="w-4 h-4 cursor-pointer" checked>
+                        Redondo
+                    </label>
+                    <div class="w-px bg-slate-200"></div>
+                    <label class="flex-1 flex items-center justify-center gap-2 text-sm font-medium cursor-pointer">
+                        <input type="radio" name="shape" value="square" class="w-4 h-4 cursor-pointer">
+                        Quadrado
+                    </label>
+                </div>
+
+                <div class="space-y-4">
+
+                    <!-- Tamanho e Sangria -->
+                    <div class="flex gap-4">
+                        <div class="flex-[2]">
+                            <label class="block text-xs font-semibold text-slate-500 mb-1">Tamanho da Faca (mm)</label>
+                            <input type="number" id="stickerSize" value="40" min="10" max="200"
+                                class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 font-bold text-sm outline-none">
+                        </div>
+                        <div class="flex-[1]">
+                            <label class="block text-xs font-semibold text-sky-600 mb-1">Sangria (mm)</label>
+                            <input type="number" id="bleedSize" value="0" min="0" max="10" step="0.5"
+                                class="w-full bg-sky-50 border border-sky-300 rounded-lg px-3 py-2 text-sm text-sky-800 font-bold outline-none"
+                                title="Sobrando imagem para fora do corte">
+                        </div>
+                    </div>
+                    <p class="text-[10px] text-slate-500 mt-[-10px]">A Sangria aumenta a Arte para imprimir vazada,
+                        garantindo que o sensor nunca deixe filete branco se puxar torto.</p>
+
+                    <!-- Gaps -->
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-500 mb-1">Gap Lateral (Eixo X)</label>
+                            <input type="number" id="gapX" value="2" min="0" max="40"
+                                class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-500 mb-1">Gap Altura (Eixo Y)</label>
+                            <input type="number" id="gapY" value="10" min="0" max="40"
+                                class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm outline-none">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Resultados Fixos no Footer Sidebar -->
+        <div class="bg-slate-50 border-t border-slate-200 p-5 mt-auto shadow-[0_-10px_15px_-3px_rgba(0,0,0,0.05)]">
+            <div class="flex justify-between items-center text-slate-700 mb-2">
+                <span class="text-sm font-bold uppercase tracking-wider text-slate-500">Unidades Totais:</span>
+                <span id="resTotal" class="text-3xl font-black text-slate-800">0</span>
+            </div>
+            <div class="flex justify-between text-[11px] text-slate-500 font-medium mb-4">
+                <span>Matriz Grade: <span id="resMatrix" class="text-sky-600 font-bold">0 x 0</span></span>
+                <span>Aproveitamento: <span id="resUsage" class="text-green-600 font-bold">0%</span></span>
+            </div>
+
+            <!-- Botões de Exportar -->
+            <div class="grid grid-cols-2 gap-2">
+                <button onclick="exportarArquivo('jpeg')"
+                    class="w-full bg-slate-800 hover:bg-slate-900 text-white text-[10px] xl:text-xs font-bold py-3 rounded shadow-md transition flex items-center justify-center gap-1">
+                    🖼️ Salvar JPEG
+                </button>
+                <button onclick="exportarArquivo('pdf')"
+                    class="w-full bg-sky-600 hover:bg-sky-700 text-white text-[10px] xl:text-xs font-bold py-3 rounded shadow-md transition flex items-center justify-center gap-1 ring-2 ring-sky-300 ring-offset-2">
+                    📄 Baixar PDF
+                </button>
+            </div>
+
+            <button onclick="exportarPLT()"
+                class="w-full bg-red-600 hover:bg-red-700 mt-2 text-white text-[11px] font-bold py-3 rounded shadow-md transition flex items-center justify-center gap-2 ring-2 ring-red-300 ring-offset-1 tracking-wider uppercase">
+                ✂️ Motor Máquina Coringa (.PLT / SAGA)
+            </button>
+
+            <p class="text-[9px] text-center text-slate-400 mt-3 font-medium">Os arquivos gerados estão prontos para
+                produção em cmyk.</p>
+        </div>
+    </aside>
+
+    <!-- BOARD (Visualização da Folha) -->
+    <main id="boardArea" class="flex-1 relative p-10 h-full overflow-auto">
+        <div class="min-w-max min-h-max flex items-center justify-center pt-20 pb-20">
+
+            <div class="fixed top-6 right-6 bg-white border border-slate-200 rounded-xl shadow-lg flex gap-1 p-1 z-30">
+                <button onclick="changeZoom(-0.2)"
+                    class="w-8 h-8 flex items-center justify-center hover:bg-slate-100 rounded-lg text-slate-600 font-bold">-</button>
+                <div id="lblZoom" class="w-12 h-8 flex items-center justify-center text-xs font-bold text-slate-500">
+                    2.2x</div>
+                <button onclick="changeZoom(0.2)"
+                    class="w-8 h-8 flex items-center justify-center hover:bg-slate-100 rounded-lg text-slate-600 font-bold">+</button>
+            </div>
+
+            <!-- Container do Papel p/ Exportação -->
+            <div id="paper" class="paper">
+                <div id="marginGuide" class="margin-guide">
+                    <div class="saga-mark" style="top: 0; left: 0;"></div>
+                    <div class="saga-mark" style="top: 0; left: 100%;"></div>
+                    <div class="saga-mark" style="top: 100%; left: 0;"></div>
+                    <div class="saga-mark" style="top: 100%; left: 100%;"></div>
+                </div>
+
+                <div id="gridArea" class="absolute"></div>
+            </div>
+
+        </div>
+    </main>
+
+    <script>
+        // --- MOTOR GRÁFICO ---
+        const PAPER_SIZES = {
+            'A4': { w: 210, h: 297 },
+            'A3': { w: 297, h: 420 },
+            '32x45': { w: 320, h: 450 },
+            'A3P': { w: 329, h: 483 }
+        };
+
+        let ZOOM = 2.2;
+        const MARK_DIAMETER = 5;
+        let artesGlobais = []; // Array de { name: str, base64: str }
+
+        const els = {
+            paperType: document.getElementById('paperType'),
+            shapeRedondo: document.querySelector('input[value="circle"]'),
+            shapeQuadrado: document.querySelector('input[value="square"]'),
+            stickerSize: document.getElementById('stickerSize'),
+            bleedSize: document.getElementById('bleedSize'),
+            gapX: document.getElementById('gapX'),
+            gapY: document.getElementById('gapY'),
+            gapMark: document.getElementById('gapMark'),
+            margemFolha: document.getElementById('margemFolha'),
+            lblMargemFolha: document.getElementById('lblMargemFolha'),
+
+            arteUpload: document.getElementById('arteUpload'),
+            artePreviewContainer: document.getElementById('artePreviewContainer'),
+            arteList: document.getElementById('arteList'),
+            btnRemoveArte: document.getElementById('btnRemoveArte'),
+
+            paper: document.getElementById('paper'),
+            marginGuide: document.getElementById('marginGuide'),
+            gridArea: document.getElementById('gridArea'),
+            lblZoom: document.getElementById('lblZoom'),
+
+            resTotal: document.getElementById('resTotal'),
+            resMatrix: document.getElementById('resMatrix'),
+            resUsage: document.getElementById('resUsage'),
+            presetList: document.getElementById('presetList')
+        };
+
+        function changeZoom(delta) {
+            ZOOM = Math.max(0.6, Math.min(5, ZOOM + delta));
+            els.lblZoom.innerText = ZOOM.toFixed(1) + 'x';
+            document.documentElement.style.setProperty('--zoom', ZOOM);
+            render();
+        }
+
+        // --- UPLOAD DE ARTE ---
+        els.arteUpload.addEventListener('change', async function (e) {
+            const files = Array.from(e.target.files).slice(0, 4); // Limita a 4 no lote
+            if (files.length === 0) return;
+
+            els.arteUpload.value = ''; // Reset uploader
+
+            // Aceita incremental até 4
+            const slots = 4 - artesGlobais.length;
+            const toProcess = files.slice(0, slots);
+
+            const promises = toProcess.map(file => {
+                return new Promise(res => {
+                    const reader = new FileReader();
+                    reader.onload = ev => res({ name: file.name, base64: ev.target.result });
+                    reader.readAsDataURL(file);
+                });
+            });
+
+            const results = await Promise.all(promises);
+            artesGlobais = [...artesGlobais, ...results];
+            atualizarPreviewLote();
+            render();
+        });
+
+        function atualizarPreviewLote() {
+            els.arteList.innerHTML = '';
+            if (artesGlobais.length === 0) {
+                els.artePreviewContainer.classList.add('hidden');
+                return;
+            }
+            els.artePreviewContainer.classList.remove('hidden');
+            artesGlobais.forEach((a, i) => {
+                els.arteList.innerHTML += `
+                    <div class="flex items-center gap-2 p-2 bg-slate-50 rounded border border-slate-100 overflow-hidden">
+                        <img src="${a.base64}" class="w-8 h-8 object-cover rounded bg-white border border-slate-200 shadow-sm flex-shrink-0">
+                        <p class="text-[10px] font-bold text-slate-700 truncate flex-1">${a.name}</p>
+                    </div>
+                `;
+            });
+        }
+
+        els.btnRemoveArte.addEventListener('click', function () {
+            artesGlobais = [];
+            atualizarPreviewLote();
+            render();
+        });
+
+        // --- MOTOR DE RENDENRIZAÇÃO MATEMÁTICA ---
+        function render() {
+            const pType = els.paperType.value;
+            const paperW = PAPER_SIZES[pType].w;
+            const paperH = PAPER_SIZES[pType].h;
+
+            const stickerSize = parseFloat(els.stickerSize.value) || 10;
+            const bleed = parseFloat(els.bleedSize.value) || 0; // Quantos mm sangrar? O adesivo FINAL é stickerSize + (bleed*2)
+
+            // A matemática principal considera o tamanho final (com sangria vazada) para os cálculos de cabimento da folha
+            const finalStickerSize = stickerSize + (bleed * 2);
+
+            const gapX = parseFloat(els.gapX.value) || 0;
+            const gapY = parseFloat(els.gapY.value) || 0;
+            const margemPapel = parseFloat(els.margemFolha.value) || 0;
+            const isCircle = els.shapeRedondo.checked;
+
+            els.lblMargemFolha.innerText = margemPapel + ' mm';
+
+            // Desenho Fisico Papel
+            els.paper.style.width = (paperW * ZOOM) + 'px';
+            els.paper.style.height = (paperH * ZOOM) + 'px';
+
+            const markOutlineW = paperW - (2 * margemPapel);
+            const markOutlineH = paperH - (2 * margemPapel);
+
+            els.marginGuide.style.left = els.marginGuide.style.top = (margemPapel * ZOOM) + 'px';
+            els.marginGuide.style.width = (markOutlineW * ZOOM) + 'px';
+            els.marginGuide.style.height = (markOutlineH * ZOOM) + 'px';
+
+            // 10mm obrigatório = 5mm bolinha + 5mm livre de leitura (agora é flexível do usuário)
+            const gapMark = parseFloat(els.gapMark.value) || 0;
+            const areaUltilW = markOutlineW - (2 * gapMark);
+            const areaUltilH = markOutlineH - (2 * gapMark);
+
+            // Cabimento com a arte ja inflada de Bleeding
+            let cols = Math.floor((areaUltilW + gapX) / (finalStickerSize + gapX));
+            let rows = Math.floor((areaUltilH + gapY) / (finalStickerSize + gapY));
+
+            if (cols < 1 || areaUltilW <= 0) cols = 0;
+            if (rows < 1 || areaUltilH <= 0) rows = 0;
+
+            const totalStickers = cols * rows;
+
+            // Stats
+            els.resTotal.innerText = totalStickers;
+            els.resMatrix.innerText = `${cols}x${rows}`;
+            if (totalStickers > 0) {
+                const usedPx = totalStickers * (finalStickerSize * finalStickerSize);
+                els.resUsage.innerText = Math.round((usedPx / (markOutlineW * markOutlineH)) * 100) + '%';
+            } else {
+                els.resUsage.innerText = '0%';
+            }
+
+            const realGridW = (cols * finalStickerSize) + ((cols - 1) * gapX);
+            const realGridH = (rows * finalStickerSize) + ((rows - 1) * gapY);
+
+            const gridLeftPos = (paperW - realGridW) / 2;
+            const gridTopPos = (paperH - realGridH) / 2;
+
+            els.gridArea.style.left = (gridLeftPos * ZOOM) + 'px';
+            els.gridArea.style.top = (gridTopPos * ZOOM) + 'px';
+            els.gridArea.style.width = (realGridW * ZOOM) + 'px';
+            els.gridArea.style.height = (realGridH * ZOOM) + 'px';
+
+            // Renderizacao do Loop
+            els.gridArea.innerHTML = '';
+            if (totalStickers === 0) return;
+
+            const fragment = document.createDocumentFragment();
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const idxAbsoluto = (r * cols) + c;
+
+                    let modelIndex = 0;
+                    if (artesGlobais.length > 0) {
+                        const qtyPerModel = totalStickers / artesGlobais.length;
+                        modelIndex = Math.min(Math.floor(idxAbsoluto / qtyPerModel), artesGlobais.length - 1);
+                    }
+                    const currentArt = artesGlobais.length > 0 ? artesGlobais[modelIndex].base64 : null;
+
+                    const st = document.createElement('div');
+                    st.className = `sticker ${isCircle ? 'circle' : ''}`;
+                    if (currentArt) st.classList.add('has-art');
+
+                    st.style.width = (finalStickerSize * ZOOM) + 'px';
+                    st.style.height = (finalStickerSize * ZOOM) + 'px';
+                    st.style.left = (c * (finalStickerSize + gapX) * ZOOM) + 'px';
+                    st.style.top = (r * (finalStickerSize + gapY) * ZOOM) + 'px';
+
+                    if (currentArt) {
+                        const img = document.createElement('img');
+                        img.src = currentArt;
+                        img.className = 'art-img';
+                        st.appendChild(img);
+                    } else {
+                        if (cols * rows <= 1000) st.innerHTML = `<span style="opacity: 0.3">${c + 1},${r + 1}</span>`;
+                    }
+
+                    if (bleed > 0 && !document.body.classList.contains('export-mode')) {
+                        const cutGuide = document.createElement('div');
+                        cutGuide.className = `cut-line ${isCircle ? 'circle' : ''}`;
+                        cutGuide.style.width = (stickerSize * ZOOM) + 'px';
+                        cutGuide.style.height = (stickerSize * ZOOM) + 'px';
+                        cutGuide.style.left = '50%';
+                        cutGuide.style.top = '50%';
+                        cutGuide.style.transform = 'translate(-50%, -50%)';
+                        st.appendChild(cutGuide);
+                    }
+                    fragment.appendChild(st);
+                }
+            }
+
+            els.gridArea.appendChild(fragment);
+
+            // Adiciona a Etiqueta de Arquivo no rodapé centralizado na folha (FORA do gridArea para não sobrepor artes)
+            const oldLabel = els.paper.querySelector('.job-label');
+            if (oldLabel) oldLabel.remove();
+
+            if (artesGlobais.length > 0) {
+                const labelJob = document.createElement('div');
+                labelJob.className = 'job-label';
+                labelJob.style.position = 'absolute';
+                labelJob.style.bottom = (margemPapel * ZOOM) + 'px'; // Alinhado horizontalmente com as marcas de baixo
+                labelJob.style.left = '50%';
+                labelJob.style.transform = 'translate(-50%, 50%)'; // Centralização absoluta no eixo da marca
+                labelJob.style.fontSize = (3 * ZOOM) + 'px';
+                labelJob.style.fontWeight = '500';
+                labelJob.style.color = '#94a3b8';
+                labelJob.style.pointerEvents = 'none';
+                labelJob.style.whiteSpace = 'nowrap';
+                labelJob.style.zIndex = '10';
+
+                const names = artesGlobais.map(a => a.name.toUpperCase().substring(0, 40)).join(' | ');
+                labelJob.innerText = `LOTE: ${names}  |  SAGA CLOSE: ${totalStickers} UNID. DE ${stickerSize}x${stickerSize}mm`;
+                els.paper.appendChild(labelJob);
+            }
+        }
+
+        // Attach Listeners
+        [els.paperType, els.margemFolha, els.gapX, els.gapY, els.gapMark, els.stickerSize, els.bleedSize, els.shapeRedondo, els.shapeQuadrado].forEach(el => {
+            el.addEventListener('input', render); el.addEventListener('change', render);
+        });
+
+
+        // --- SISTEMA PRESETS ---
+        const STORAGE_KEY = '@ponce_studio_presets';
+
+        function atualizarSelectPresets() {
+            const presets = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+            els.presetList.innerHTML = '<option value="">-- Selecione um Formato --</option>';
+            for (let key in presets) {
+                let opt = document.createElement('option');
+                opt.value = key; opt.innerText = key;
+                els.presetList.appendChild(opt);
+            }
+        }
+
+        function salvarPreset() {
+            const shape = els.shapeRedondo.checked ? 'Redondo' : 'Quadrado';
+            const nomeSugerido = `${els.paperType.value} - ${shape} ${els.stickerSize.value}m (Gaps: ${els.gapX.value}x${els.gapY.value})`;
+
+            const nome = prompt("Dê um nome para este molde:", nomeSugerido);
+            if (!nome) return;
+
+            const presets = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+            presets[nome] = {
+                paperType: els.paperType.value,
+                shape: els.shapeRedondo.checked ? 'circle' : 'square',
+                stickerSize: els.stickerSize.value,
+                bleedSize: els.bleedSize.value,
+                gapX: els.gapX.value,
+                gapY: els.gapY.value,
+                gapMark: els.gapMark.value,
+                margemFolha: els.margemFolha.value
+            };
+
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(presets));
+            atualizarSelectPresets();
+            els.presetList.value = nome;
+        }
+
+        function carregarPreset() {
+            const sel = els.presetList.value;
+            if (!sel) { alert('Selecione primeiro na lista!'); return; }
+            const p = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}')[sel];
+            if (!p) return;
+
+            els.paperType.value = p.paperType;
+            p.shape === 'circle' ? els.shapeRedondo.checked = true : els.shapeQuadrado.checked = true;
+            els.stickerSize.value = p.stickerSize;
+            els.bleedSize.value = p.bleedSize || 0; // fallback presets antigos
+            els.gapX.value = p.gapX;
+            els.gapY.value = p.gapY;
+            els.gapMark.value = p.gapMark || 2;
+            els.margemFolha.value = p.margemFolha;
+            render();
+        }
+
+        function excluirPreset() {
+            const sel = els.presetList.value;
+            if (!sel || !confirm(`Excluir o formato '${sel}' permanentemente?`)) return;
+            const presets = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+            delete presets[sel];
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(presets));
+            atualizarSelectPresets();
+        }
+
+
+        // --- MOTOR DE EXPORTAÇÃO (IMPRESSÃO/PDF) ---
+        async function exportarArquivo(tipo = 'pdf') {
+            const btnEvent = event.currentTarget;
+            const oldText = btnEvent.innerHTML;
+            btnEvent.innerHTML = "⏳ Processando...";
+
+            // Garantir que a renderização de canvas nativa do navegador não borre imagens ao esticar
+            const context = document.createElement("canvas").getContext("2d");
+            context.imageSmoothingEnabled = false;
+
+            try {
+                // 1. Zoom maximo e limpar grid p/ gerar arte alta qualidade (Equilibrado para Chrome)
+                const oldZoom = ZOOM;
+                ZOOM = 4; // Resolução Ultra
+                document.documentElement.style.setProperty('--zoom', ZOOM);
+
+                // Ativa modo Exportação (Esconde réguas e marcações da faca de sangria)
+                document.body.classList.add('export-mode');
+
+                // IMPORTANTE: Não escondemos o marginGuide via display:none, pois ele carrega as bolinhas (saga-mark)
+                // O CSS .export-mode .margin-guide já cuida de deixar a borda invisível preservando os filhos.
+                render();
+
+                await new Promise(r => setTimeout(r, 200));
+
+                // Tira a foto inteira via Canvas WebGL
+                const canvas = await html2canvas(els.paper, {
+                    scale: 3, // 300 DPI equivalente (estável)
+                    useCORS: true,
+                    backgroundColor: '#ffffff',
+                    imageTimeout: 15000, // Dar tempo para as tags de imagem renderizarem
+                    logging: false
+                });
+
+                // Restaura tela usuário
+                ZOOM = oldZoom; document.documentElement.style.setProperty('--zoom', ZOOM);
+                document.body.classList.remove('export-mode');
+                render();
+
+                // 2. Transforma Base64 e Executa Ação
+                // jpeg para o botão JPEG, mas PNG para usar no PDF para evitar borrados
+                const imgDataJpeg = canvas.toDataURL('image/jpeg', 1.0);
+                const imgDataPng = canvas.toDataURL('image/png');
+                const fileName = `SAGA-Fechamento-${els.paperType.value}-${els.stickerSize.value}mm-${Date.now()}`;
+
+                if (tipo === 'jpeg') {
+                    const link = document.createElement('a');
+                    link.download = fileName + '.jpg';
+                    link.href = imgDataJpeg; // Mantém exportação JPEG, mas com scale 3 nativo
+                    link.click();
+                } else {
+                    const pType = els.paperType.value;
+                    const paperW = PAPER_SIZES[pType].w;
+                    const paperH = PAPER_SIZES[pType].h;
+
+                    const { jsPDF } = window.jspdf;
+                    const doc = new jsPDF({
+                        orientation: paperH > paperW ? 'portrait' : 'landscape',
+                        unit: 'mm',
+                        format: [paperW, paperH],
+                        compress: false // Remove compactação agressiva do PDF
+                    });
+
+                    // NONE assegura que a biblioteca JSPDF não reduza os megabytes degradando a foto
+                    doc.addImage(imgDataPng, 'PNG', 0, 0, paperW, paperH, undefined, 'NONE');
+                    doc.save(fileName + '.pdf');
+                }
+
+            } catch (e) { alert("Erro ao gerar o arquivo de Print. " + e); console.error(e); }
+
+            btnEvent.innerHTML = oldText;
+        }
+
+        // --- MOTOR HPGL / ARQUIVO DE CORTE PLT ---
+        function exportarPLT() {
+            const btnEvent = event.currentTarget;
+            const oldText = btnEvent.innerHTML;
+            btnEvent.innerHTML = "⏳ PLT...";
+
+            try {
+                // Plotters padrão = 0.025mm por step -> 40 units = 1mm
+                const HPGL_UNIT = 40;
+
+                const stickerSize = parseFloat(els.stickerSize.value) || 10;
+                const bleed = parseFloat(els.bleedSize.value) || 0;
+
+                // O corte da faca deve ser no tamanho *original* da arte sem inflar a sangria
+                const facaSize = stickerSize;
+                const finalStickerSize = stickerSize + (bleed * 2);
+
+                const gapX = parseFloat(els.gapX.value) || 0;
+                const gapY = parseFloat(els.gapY.value) || 0;
+                const margemPapel = parseFloat(els.margemFolha.value) || 0;
+                const isCircle = els.shapeRedondo.checked;
+
+                const pType = els.paperType.value;
+                const paperW = PAPER_SIZES[pType].w;
+                const paperH = PAPER_SIZES[pType].h;
+
+                const markOutlineW = paperW - (2 * margemPapel);
+                const markOutlineH = paperH - (2 * margemPapel);
+
+                const gapMark = parseFloat(els.gapMark.value) || 0;
+                const areaUltilW = markOutlineW - (2 * gapMark);
+                const areaUltilH = markOutlineH - (2 * gapMark);
+
+                let cols = Math.floor((areaUltilW + gapX) / (finalStickerSize + gapX));
+                let rows = Math.floor((areaUltilH + gapY) / (finalStickerSize + gapY));
+                if (cols < 1 || areaUltilW <= 0) cols = 0;
+                if (rows < 1 || areaUltilH <= 0) rows = 0;
+
+                const realGridW = (cols * finalStickerSize) + ((cols - 1) * gapX);
+                const realGridH = (rows * finalStickerSize) + ((rows - 1) * gapY);
+
+                const gridLeftPos = (paperW - realGridW) / 2;
+                const gridTopPos = (paperH - realGridH) / 2;
+
+                // INICIANDO STRING PLT
+                let hpgl = 'IN;\n';
+
+                // Desenhar as 4 MARCAS (Bolinhas 5mm = 2.5 raio PLT) no bounding box de marcas
+                function drawMark(cx, cy) {
+                    const cRadius = (5 / 2) * HPGL_UNIT;
+                    let cYInv = (paperH - cy) * HPGL_UNIT; // PLT eixo Y sobe pra cima
+                    let cXFix = cx * HPGL_UNIT;
+                    hpgl += `PU${Math.round(cXFix)},${Math.round(cYInv)};\n`;
+                    hpgl += `CI${Math.round(cRadius)};\n`;
+                }
+
+                drawMark(margemPapel, margemPapel);                                    // TopLeft
+                drawMark(margemPapel + markOutlineW, margemPapel);                     // TopRight
+                drawMark(margemPapel, margemPapel + markOutlineH);                     // BotLeft
+                drawMark(margemPapel + markOutlineW, margemPapel + markOutlineH);      // BotRight
+
+                // Desenhar as Facas no HPGL
+                for (let c = 0; c < cols; c++) {
+                    for (let r = 0; r < rows; r++) {
+
+                        // Coordenada HTML Web top-left do quadrado completo (incluindo sangria)
+                        let htmlX = gridLeftPos + (c * (finalStickerSize + gapX));
+                        let htmlY = gridTopPos + (r * (finalStickerSize + gapY));
+
+                        // Centro Exato do grid
+                        let midX_mm = htmlX + bleed + (facaSize / 2);
+                        let midY_mm = htmlY + bleed + (facaSize / 2);
+
+                        let midX_plt = midX_mm * HPGL_UNIT;
+                        let midY_plt = (paperH - midY_mm) * HPGL_UNIT;
+
+                        if (isCircle) {
+                            let radiusPlt = (facaSize / 2) * HPGL_UNIT;
+                            hpgl += `PU${Math.round(midX_plt)},${Math.round(midY_plt)};\n`;
+                            hpgl += `CI${Math.round(radiusPlt)};\n`;
+                        } else {
+                            let halfW = (facaSize / 2) * HPGL_UNIT;
+                            let x1 = midX_plt - halfW; let y1 = midY_plt + halfW;
+                            let x2 = midX_plt + halfW; let y2 = midY_plt + halfW;
+                            let x3 = midX_plt + halfW; let y3 = midY_plt - halfW;
+                            let x4 = midX_plt - halfW; let y4 = midY_plt - halfW;
+
+                            hpgl += `PU${Math.round(x1)},${Math.round(y1)};\n`;
+                            hpgl += `PD${Math.round(x2)},${Math.round(y2)};\n`;
+                            hpgl += `PD${Math.round(x3)},${Math.round(y3)};\n`;
+                            hpgl += `PD${Math.round(x4)},${Math.round(y4)};\n`;
+                            hpgl += `PD${Math.round(x1)},${Math.round(y1)};\n`;
+                            hpgl += `PU;\n`;
+                        }
+                    }
+                }
+
+                hpgl += 'PU0,0;\nIN;';
+
+                // Fazendo Forçar o download .plt TEXT blob
+                const blob = new Blob([hpgl], { type: "application/x-hpgl" });
+                const link = document.createElement("a");
+                const url = URL.createObjectURL(blob);
+                link.setAttribute("href", url);
+                link.setAttribute("download", `SAGA-CorteFaca-${els.paperType.value}-${els.stickerSize.value}mm.plt`);
+                link.style.visibility = 'hidden';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+
+            } catch (e) { alert("Erro ao gerar o PLT. " + e); console.error(e); }
+
+            btnEvent.innerHTML = oldText;
+        }
+
+        // --- Iniciar
+        document.documentElement.style.setProperty('--zoom', ZOOM);
+        atualizarSelectPresets();
+        render();
+
+    </script>
+</body>
+
+</html>
